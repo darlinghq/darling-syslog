@@ -128,6 +128,9 @@ typedef struct asl_file_s
 	FILE *store;
 	void *legacy;
 	char *scratch;
+	uint8_t *rcache;	/* read-ahead window of a file that is only read (see asl_file_read_at()) */
+	off_t rcache_off;
+	size_t rcache_len;
 } asl_file_t;
 
 typedef struct asl_file_list_s
