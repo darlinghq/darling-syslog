@@ -139,6 +139,70 @@ _asl_put_64(uint64_t i, char *h)
 	memcpy(h, &x, 8);
 }
 
+/*
+ * A search follows the chain of records through a store file from the first to the last one, and each hop is a seek and a
+ * read of a few bytes: stdio does not keep its buffer over a seek, so that was a seek and a read of a page for every
+ * hop, which makes a search of a store of a few hundred thousand messages take seconds of system time, whatever it is
+ * looking for. Records follow each other in the file, so a file that is only read keeps a window of the file that
+ * the next reads usually fall in.
+ */
+#define ASL_FILE_RCACHE_SIZE (64 * 1024)
+
+static ASL_STATUS
+asl_file_read_at(asl_file_t *s, off_t off, void *buf, size_t len)
+{
+	ssize_t n;
+
+	if (s->store == NULL) return ASL_STATUS_INVALID_STORE;
+
+	if ((s->flags & ASL_FILE_FLAG_WRITE) != 0)
+	{
+		/* written through stdio: the buffer holds what is not in the file yet */
+		if (fseeko(s->store, off, SEEK_SET) != 0) return ASL_STATUS_READ_FAILED;
+		if (len == 0) return ASL_STATUS_OK;
+		if (fread(buf, len, 1, s->store) != 1) return ASL_STATUS_READ_FAILED;
+		return ASL_STATUS_OK;
+	}
+
+	if (len == 0) return ASL_STATUS_OK;
+
+	if ((s->rcache != NULL) && (off >= s->rcache_off) && ((size_t)(off - s->rcache_off) + len <= s->rcache_len))
+	{
+		memcpy(buf, s->rcache + (off - s->rcache_off), len);
+		return ASL_STATUS_OK;
+	}
+
+	if (len > ASL_FILE_RCACHE_SIZE)
+	{
+		n = pread(fileno(s->store), buf, len, off);
+		if (n < 0 || (size_t)n != len) return ASL_STATUS_READ_FAILED;
+		return ASL_STATUS_OK;
+	}
+
+	if (s->rcache == NULL)
+	{
+		s->rcache = malloc(ASL_FILE_RCACHE_SIZE);
+		if (s->rcache == NULL)
+		{
+			n = pread(fileno(s->store), buf, len, off);
+			if (n < 0 || (size_t)n != len) return ASL_STATUS_READ_FAILED;
+			return ASL_STATUS_OK;
+		}
+	}
+
+	n = pread(fileno(s->store), s->rcache, ASL_FILE_RCACHE_SIZE, off);
+	if (n < 0 || (size_t)n < len)
+	{
+		s->rcache_len = 0;
+		return ASL_STATUS_READ_FAILED;
+	}
+
+	s->rcache_off = off;
+	s->rcache_len = (size_t)n;
+	memcpy(buf, s->rcache, len);
+	return ASL_STATUS_OK;
+}
+
 static ASL_STATUS
 asl_file_read_uint32(asl_file_t *s, off_t off, uint32_t *out)
 {
@@ -148,13 +212,10 @@ asl_file_read_uint32(asl_file_t *s, off_t off, uint32_t *out)
 	if (s->store == NULL) return ASL_STATUS_INVALID_STORE;
 	if ((off + sizeof(uint32_t)) > s->file_size) return ASL_STATUS_READ_FAILED;
 
-	status = fseeko(s->store, off, SEEK_SET);
-	if (status != 0) return ASL_STATUS_READ_FAILED;
-
 	val = 0;
 
-	status = fread(&val, sizeof(uint32_t), 1, s->store);
-	if (status != 1) return ASL_STATUS_READ_FAILED;
+	status = asl_file_read_at(s, off, &val, sizeof(uint32_t));
+	if (status != ASL_STATUS_OK) return ASL_STATUS_READ_FAILED;
 
 	if (out != NULL) *out = ntohl(val);
 	return ASL_STATUS_OK;
@@ -170,13 +231,10 @@ asl_file_read_uint64(asl_file_t *s, off_t off, uint64_t *out)
 	if (s->store == NULL) return ASL_STATUS_INVALID_STORE;
 	if ((off + sizeof(uint64_t)) > s->file_size) return ASL_STATUS_READ_FAILED;
 
-	status = fseeko(s->store, off, SEEK_SET);
-	if (status != 0) return ASL_STATUS_READ_FAILED;
-
 	val = 0;
 
-	status = fread(&val, sizeof(uint64_t), 1, s->store);
-	if (status != 1) return ASL_STATUS_READ_FAILED;
+	status = asl_file_read_at(s, off, &val, sizeof(uint64_t));
+	if (status != ASL_STATUS_OK) return ASL_STATUS_READ_FAILED;
 
 	if (out != NULL) *out = asl_core_ntohq(val);
 	return ASL_STATUS_OK;
@@ -257,6 +315,7 @@ _asl_file_free_internal(asl_file_t *s)
 
 	if (s->store != NULL) fclose(s->store);
 	if (s->scratch != NULL) free(s->scratch);
+	free(s->rcache);
 
 	memset(s, 0, sizeof(asl_file_t));
 	free(s);
@@ -1306,12 +1365,9 @@ asl_file_fetch_object(asl_file_t *s, uint16_t fetch_type, uint64_t where, char *
 	off = where;
 	if ((off + sizeof(uint16_t) + sizeof(uint32_t)) > s->file_size) return ASL_STATUS_READ_FAILED;
 
-	status = fseeko(s->store, off, SEEK_SET);
-	if (status != 0) return ASL_STATUS_READ_FAILED;
-
 	/* Type */
-	status = fread(&type, sizeof(uint16_t), 1, s->store);
-	if (status != 1) return ASL_STATUS_READ_FAILED;
+	status = asl_file_read_at(s, off, &type, sizeof(uint16_t));
+	if (status != ASL_STATUS_OK) return ASL_STATUS_READ_FAILED;
 	type = ntohs(type);
 	off += sizeof(uint16_t);
 
@@ -1319,8 +1375,8 @@ asl_file_fetch_object(asl_file_t *s, uint16_t fetch_type, uint64_t where, char *
 
 	/* Length */
 	len = 0;
-	status = fread(&len, sizeof(uint32_t), 1, s->store);
-	if (status != 1) return ASL_STATUS_READ_FAILED;
+	status = asl_file_read_at(s, off, &len, sizeof(uint32_t));
+	if (status != ASL_STATUS_OK) return ASL_STATUS_READ_FAILED;
 	off += sizeof(uint32_t);
 
 	len = ntohl(len);
@@ -1329,8 +1385,8 @@ asl_file_fetch_object(asl_file_t *s, uint16_t fetch_type, uint64_t where, char *
 	*out = calloc(1, len);
 	if (*out == NULL) return ASL_STATUS_NO_MEMORY;
 
-	status = fread(*out, len, 1, s->store);
-	if (status != 1)
+	status = asl_file_read_at(s, off, *out, len);
+	if (status != ASL_STATUS_OK)
 	{
 		free(*out);
 		*out = NULL;
@@ -1639,17 +1695,8 @@ asl_file_fetch_pos(asl_file_t *s, uint64_t where, int dir, asl_msg_t **msg)
 			return ASL_STATUS_OK;
 		}
 
-		status = fseeko(s->store, off, SEEK_SET);
-		if (status != 0)
-		{
-			asl_msg_release(out);
-			s->cursor = 0;
-			s->cursor_xid = 0;
-			return ASL_STATUS_READ_FAILED;
-		}
-
-		status = fread(&x64, sizeof(uint64_t), 1, s->store);
-		if (status != 1)
+		status = asl_file_read_at(s, off, &x64, sizeof(uint64_t));
+		if (status != ASL_STATUS_OK)
 		{
 			asl_msg_release(out);
 			s->cursor = 0;
