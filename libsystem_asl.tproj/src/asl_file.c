@@ -2055,6 +2055,27 @@ asl_file_match_start(asl_file_t *s, uint64_t start, int32_t direction)
 	else status = asl_file_read_set_position(s, ASL_FILE_POSITION_LAST);
 	if (status != ASL_STATUS_OK) return status;
 
+	if ((direction < 0) && (s->cursor_xid > start))
+	{
+		/*
+		 * Stepping backwards over many records is far slower than stepping forwards (each step reads the
+		 * length of the record and then the link at its end, two reads far apart, while the forward link is at
+		 * the start of the record, where the read-ahead window already is). So find the first record after
+		 * start going forwards, and take the one before it: the newest record that is not after start.
+		 */
+		status = asl_file_read_set_position(s, ASL_FILE_POSITION_FIRST);
+		if (status != ASL_STATUS_OK) return status;
+		if (s->cursor_xid > start) return ASL_STATUS_NO_RECORDS;
+
+		while ((status == ASL_STATUS_OK) && (s->cursor_xid <= start))
+		{
+			status = asl_file_read_set_position(s, ASL_FILE_POSITION_NEXT);
+		}
+
+		if (status != ASL_STATUS_OK) return status;
+		return asl_file_read_set_position(s, ASL_FILE_POSITION_PREVIOUS);
+	}
+
 	while ((status == ASL_STATUS_OK) && (((direction >= 0) && (s->cursor_xid < start)) || ((direction < 0) && (s->cursor_xid > start))))
 	{
 		status = asl_file_read_set_position(s, d);
