@@ -8,8 +8,27 @@ add_compile_options(
 	-Wno-error=int-conversion
 )
 
+# The ppc slice has no libdispatch, Blocks, XPC or os_log: asl_fd.c (asl_log_descriptor) and asl_mt_shim.c are not part of it
+set(asl_ppc_sources
+	src/asl.c
+	src/asl_client.c
+	src/asl_core.c
+	src/asl_file.c
+	src/asl_legacy1.c
+	src/asl_msg.c
+	src/asl_msg_list.c
+	src/asl_object.c
+	src/asl_store.c
+	src/asl_string.c
+	src/asl_util.c
+	src/syslog.c
+	${asl_ipc_ppc_user_source}
+)
+
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_asl.dylib")
-add_circular(system_asl FAT
+add_circular(system_asl FAT PPC PPC_STRICT
+	PPC_SOURCES ${asl_ppc_sources}
+	PPC_SIBLINGS system_c system_kernel platform system_malloc system_pthread system_dyld system_info system_notify launch
 	SOURCES
 		src/asl.c
 		src/asl_client.c
@@ -48,5 +67,10 @@ add_circular(system_asl FAT
 )
 
 add_dependencies(system_asl_obj syslog_generate_mig_headers)
+if (DARLING_PPC)
+	foreach (ppc_target system_asl_ppc system_asl_ppc_firstpass)
+		add_dependencies(${ppc_target} syslog_generate_mig_ppc_sources)
+	endforeach ()
+endif ()
 
 install(TARGETS system_asl DESTINATION libexec/darling/usr/lib/system)

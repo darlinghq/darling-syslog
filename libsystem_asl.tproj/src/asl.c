@@ -49,11 +49,13 @@
 #include <servers/bootstrap.h>
 #include <bootstrap_priv.h>
 #include <pthread.h>
-#include <dispatch/dispatch.h>
+#include <asl_once.h>
 #include <libkern/OSAtomic.h>
+#ifndef DARLING_NO_OS_LOG
 #include <os/activity.h>
 #include <os/log.h>
 #include <os/log_private.h>
+#endif
 #include <asl_ipc.h>
 #include <asl_client.h>
 #include <asl_core.h>
@@ -87,6 +89,7 @@
  */
 #define SIZE_LIMIT_MSG "*** ASL MESSAGE SIZE (%u bytes) EXCEEDED MAXIMIMUM SIZE (%u bytes) ***"
 
+#ifndef DARLING_NO_OS_LOG
 static const os_log_type_t shim_asl_to_log_type[8] = {
 	OS_LOG_TYPE_DEFAULT,    // ASL_LEVEL_EMERG
 	OS_LOG_TYPE_DEFAULT,    // ASL_LEVEL_ALERT
@@ -97,6 +100,7 @@ static const os_log_type_t shim_asl_to_log_type[8] = {
 	OS_LOG_TYPE_INFO,       // ASL_LEVEL_INFO
 	OS_LOG_TYPE_DEBUG       // ASL_LEVEL_DEBUG
 };
+#endif /* !DARLING_NO_OS_LOG */
 
 /* forward */
 static ASL_STATUS _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *mstring);
@@ -107,19 +111,24 @@ __private_extern__ asl_client_t *_asl_open_default();
 uint32_t notify_register_plain(const char *name, int *out_token);
 
 /* fork handling in asl_fd.c */
+#ifndef DARLING_NO_LIBDISPATCH
 extern void _asl_redirect_fork_child(void);
+#endif
 
-#if TARGET_OS_OSX
+/* the multi-threading shim and the auxiliary files need XPC and libdispatch */
+#if TARGET_OS_OSX && !defined(DARLING_NO_LIBDISPATCH)
 extern void _asl_mt_shim_fork_child(void);
 extern void _asl_mt_shim_send_message(asl_msg_t *msg);
 #endif
 
+#ifndef DARLING_NO_LIBDISPATCH
 typedef struct
 {
 	int fd;
 	asl_msg_t *msg;
 	dispatch_semaphore_t sem;
 } asl_aux_context_t;
+#endif
 
 /*
  * Messages are sent to syslogd without waiting for a reply.  If syslogd is not
@@ -141,16 +150,22 @@ typedef struct
 	time_t last_send;
 	time_t last_oq_msg;
 	uint32_t quota;
-	dispatch_once_t port_lookup_once;
+	asl_once_t port_lookup_once;
 	mach_port_t server_port;
 	char *sender;
 	pthread_mutex_t lock;
+#ifndef DARLING_NO_LIBDISPATCH
 	int aux_count;
 	asl_aux_context_t **aux_ctx;
+#endif
 	asl_client_t *asl;
 } _asl_global_t;
 
-__private_extern__ _asl_global_t _asl_global = {0, -1, -1, -1, 0LL, 0LL, 0LL, 0LL, 0, 0, MACH_PORT_NULL, NULL, PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL};
+#ifndef DARLING_NO_LIBDISPATCH
+__private_extern__ _asl_global_t _asl_global = {0, -1, -1, -1, 0LL, 0LL, 0LL, 0LL, 0, ASL_ONCE_INIT, MACH_PORT_NULL, NULL, PTHREAD_MUTEX_INITIALIZER, 0, NULL, NULL};
+#else
+__private_extern__ _asl_global_t _asl_global = {0, -1, -1, -1, 0LL, 0LL, 0LL, 0LL, 0, ASL_ONCE_INIT, MACH_PORT_NULL, NULL, PTHREAD_MUTEX_INITIALIZER, NULL};
+#endif
 
 static const char *level_to_number_string[] = {"0", "1", "2", "3", "4", "5", "6", "7"};
 
@@ -173,13 +188,18 @@ _asl_fork_child()
 	_asl_global.last_send = 0;
 	_asl_global.last_oq_msg = 0;
 
-	_asl_global.port_lookup_once = 0;
+	{
+		asl_once_t once_init = ASL_ONCE_INIT;
+		_asl_global.port_lookup_once = once_init;
+	}
 	_asl_global.server_port = MACH_PORT_NULL;
 
 	pthread_mutex_init(&(_asl_global.lock), NULL);
 
+#ifndef DARLING_NO_LIBDISPATCH
 	_asl_redirect_fork_child();
-#if TARGET_OS_OSX
+#endif
+#if TARGET_OS_OSX && !defined(DARLING_NO_LIBDISPATCH)
 	_asl_mt_shim_fork_child();
 #endif
 }
@@ -271,19 +291,23 @@ _asl_notify_close()
 #endif
 
 static void
+_asl_global_port_lookup(void)
+{
+	char *str = getenv("ASL_DISABLE");
+	if ((str == NULL) || strcmp(str, "1"))
+	{
+		kern_return_t kstatus = bootstrap_look_up2(bootstrap_port, ASL_SERVICE_NAME, &_asl_global.server_port, 0, BOOTSTRAP_PRIVILEGED_SERVER);
+		if (kstatus != KERN_SUCCESS)
+		{
+			_asl_global.server_port = MACH_PORT_NULL;
+		}
+	}
+}
+
+static void
 _asl_global_init()
 {
-	dispatch_once(&_asl_global.port_lookup_once, ^{
-		char *str = getenv("ASL_DISABLE");
-		if ((str == NULL) || strcmp(str, "1"))
-		{
-			kern_return_t kstatus = bootstrap_look_up2(bootstrap_port, ASL_SERVICE_NAME, &_asl_global.server_port, 0, BOOTSTRAP_PRIVILEGED_SERVER);
-			if (kstatus != KERN_SUCCESS)
-			{
-				_asl_global.server_port = MACH_PORT_NULL;
-			}
-		}
-	});
+	ASL_ONCE(_asl_global.port_lookup_once, _asl_global_port_lookup);
 }
 
 mach_port_t
@@ -319,25 +343,29 @@ asl_close(asl_object_t obj)
 	asl_release(obj);
 }
 
+static asl_once_t _asl_open_default_once = ASL_ONCE_INIT;
+
+static void
+_asl_open_default_client(void)
+{
+	/*
+	 * Do a sleight-of-hand with ASL_OPT_NO_REMOTE to avoid a deadlock
+	 * since asl_open(xxx, yyy, 0) calls _asl_notify_open(1)
+	 * which locks _asl_global.lock.
+	 */
+	_asl_global.asl = (asl_client_t *)asl_open(NULL, NULL, ASL_OPT_NO_REMOTE);
+
+	/* Reset options to clear ASL_OPT_NO_REMOTE bit */
+	if (_asl_global.asl != NULL) _asl_global.asl->options = 0;
+
+	/* Now call _asl_notify_open(0) to finish the work */
+	_asl_notify_open(0);
+}
+
 __private_extern__ asl_client_t *
 _asl_open_default()
 {
-	static dispatch_once_t once;
-
-	dispatch_once(&once, ^{
-		/*
-		 * Do a sleight-of-hand with ASL_OPT_NO_REMOTE to avoid a deadlock
-		 * since asl_open(xxx, yyy, 0) calls _asl_notify_open(1)
-		 * which locks _asl_global.lock.
-		 */
-		_asl_global.asl = (asl_client_t *)asl_open(NULL, NULL, ASL_OPT_NO_REMOTE);
-
-		/* Reset options to clear ASL_OPT_NO_REMOTE bit */
-		if (_asl_global.asl != NULL) _asl_global.asl->options = 0;
-
-		/* Now call _asl_notify_open(0) to finish the work */
-		_asl_notify_open(0);
-	});
+	ASL_ONCE(_asl_open_default_once, _asl_open_default_client);
 
 	return _asl_global.asl;
 }
@@ -822,6 +850,7 @@ asl_vlog(asl_object_t client, asl_object_t msg, int level, const char *format, v
 	uint32_t eval = _asl_evaluate_send(client, msg, level);
 	void *addr = __builtin_return_address(0);
 
+#ifndef DARLING_NO_OS_LOG
 	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
 	{
 		va_list ap_copy;
@@ -838,7 +867,9 @@ asl_vlog(asl_object_t client, asl_object_t msg, int level, const char *format, v
 			status = _asl_lib_vlog_text(client, eval, msg, format, ap);
 		}
 	}
-	else if (eval & EVAL_ASL)
+	else
+#endif
+	if (eval & EVAL_ASL)
 	{
 		status = _asl_lib_vlog(client, eval, msg, format, ap);
 	}
@@ -889,6 +920,7 @@ asl_log(asl_object_t client, asl_object_t msg, int level, const char *format, ..
 	uint32_t eval = _asl_evaluate_send(client, msg, level);
 	void *addr = __builtin_return_address(0);
 
+#ifndef DARLING_NO_OS_LOG
 	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
 	{
 		va_list ap;
@@ -908,7 +940,9 @@ asl_log(asl_object_t client, asl_object_t msg, int level, const char *format, ..
 			va_end(ap);
 		}
 	}
-	else if (eval & EVAL_ASL)
+	else
+#endif
+	if (eval & EVAL_ASL)
 	{
 		va_list ap;
 		va_start(ap, format);
@@ -934,6 +968,7 @@ asl_log_message(int level, const char *format, ...)
 	uint32_t eval = _asl_evaluate_send(NULL, NULL, level);
 	void *addr = __builtin_return_address(0);
 
+#ifndef DARLING_NO_OS_LOG
 	if ((eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr))
 	{
 		va_list ap;
@@ -953,7 +988,9 @@ asl_log_message(int level, const char *format, ...)
 			va_end(ap);
 		}
 	}
-	else if (eval & EVAL_ASL)
+	else
+#endif
+	if (eval & EVAL_ASL)
 	{
 		va_list ap;
 		va_start(ap, format);
@@ -1072,7 +1109,9 @@ asl_base_msg(asl_client_t *asl, uint32_t level, const struct timeval *tv, const 
 	char aux_val[64];
 	asl_msg_t *aux;
 	int status;
+#ifndef DARLING_NO_OS_LOG
 	os_activity_id_t osaid;
+#endif
 
 	aux = asl_msg_new(ASL_TYPE_MSG);
 	if (aux == NULL) return NULL;
@@ -1098,12 +1137,14 @@ asl_base_msg(asl_client_t *asl, uint32_t level, const struct timeval *tv, const 
 	asl_msg_set_key_val(aux, ASL_KEY_PID, aux_val);
 
 	/* OSActivityID */
+#ifndef DARLING_NO_OS_LOG
 	osaid = os_activity_get_identifier(OS_ACTIVITY_CURRENT, NULL);
 	if (osaid)
 	{
 		snprintf(aux_val, sizeof(aux_val), "0x%016llx", osaid);
 		asl_msg_set_key_val(aux, ASL_KEY_OS_ACTIVITY_ID, aux_val);
 	}
+#endif
 
 	/* Sender */
 	if ((sstr == NULL) && (asl != NULL))
@@ -1310,6 +1351,35 @@ _asl_send_message_text(asl_client_t *asl, asl_msg_t *sendmsg, asl_object_t obj, 
     return status;
 }
 
+static asl_once_t _asl_noquota_once = ASL_ONCE_INIT;
+static int32_t _asl_noquota_msg_pending = 0;
+
+static void
+_asl_noquota_check(void)
+{
+	struct stat sb;
+	memset(&sb, 0, sizeof(struct stat));
+
+	int save_errno = errno;
+
+	if (stat(NOQUOTA_FILE_PATH, &sb) == 0)
+	{
+		_asl_global.quota = UINT32_MAX;
+	}
+	else
+	{
+		const char *qtest = getenv(NOQUOTA_ENV);
+		if ((qtest != NULL) && (!strcmp(qtest, "1")))
+		{
+			_asl_global.quota = UINT32_MAX;
+			_asl_noquota_msg_pending = 1;
+		}
+	}
+
+	/* reset errno since we want stat() to fail silently */
+	errno = save_errno;
+}
+
 static ASL_STATUS
 _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *mstr)
 {
@@ -1322,8 +1392,7 @@ _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *m
 	asl_msg_t *sendmsg;
 	asl_msg_t *qd_msg = NULL;
 	asl_client_t *asl = NULL;
-	static dispatch_once_t noquota_once;
-	__block int log_quota_msg = 0;
+	int log_quota_msg = 0;
 
 	if ((eval & EVAL_ASL) == 0) return ASL_STATUS_OK;
 
@@ -1419,29 +1488,13 @@ _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *m
 	 * this can crash.
 	 */
 
-	dispatch_once(&noquota_once, ^{
-		struct stat sb;
-		memset(&sb, 0, sizeof(struct stat));
+	ASL_ONCE(_asl_noquota_once, _asl_noquota_check);
 
-		int save_errno = errno;
-
-		if (stat(NOQUOTA_FILE_PATH, &sb) == 0)
-		{
-			_asl_global.quota = UINT32_MAX;
-		}
-		else
-		{
-			const char *qtest = getenv(NOQUOTA_ENV);
-			if ((qtest != NULL) && (!strcmp(qtest, "1")))
-			{
-				_asl_global.quota = UINT32_MAX;
-				log_quota_msg = 1;
-			}
-		}
-
-		/* reset errno since we want stat() to fail silently */
-		errno = save_errno;
-	});
+	/* only the first message after the check says that quotas are off */
+	if (_asl_noquota_msg_pending != 0)
+	{
+		log_quota_msg = OSAtomicCompareAndSwap32Barrier(1, 0, &_asl_noquota_msg_pending);
+	}
 
 	if (log_quota_msg != 0)
 	{
@@ -1489,7 +1542,7 @@ _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *m
 		}
 	}
 
-#if TARGET_OS_OSX
+#if TARGET_OS_OSX && !defined(DARLING_NO_LIBDISPATCH)
 	if (eval & EVAL_MT_SHIM)
 	{
 		_asl_mt_shim_send_message(sendmsg);
@@ -1582,6 +1635,7 @@ _asl_send_message(asl_object_t obj, uint32_t eval, asl_msg_t *msg, const char *m
 	return outstatus;
 }
 
+#ifndef DARLING_NO_OS_LOG
 static void
 os_log_with_args_wrapper(void *addr, int level, const char *format, ...)
 {
@@ -1594,6 +1648,8 @@ os_log_with_args_wrapper(void *addr, int level, const char *format, ...)
 	os_log_with_args(OS_LOG_DEFAULT, type, format, ap, addr);
 	va_end(ap);
 }
+
+#endif /* !DARLING_NO_OS_LOG */
 
 /*
  * asl_send: send a message 
@@ -1611,6 +1667,7 @@ asl_client_internal_send(asl_object_t obj, asl_object_t msg, void *addr)
 
 	const char *message = asl_msg_get_val_for_key((asl_msg_t *)msg, ASL_KEY_MSG);
 
+#ifndef DARLING_NO_OS_LOG
 	if ((eval & EVAL_SEND_TRACE) && message && message[0] && os_log_shim_enabled(addr))
 	{
 		int level = ASL_LEVEL_DEBUG;
@@ -1630,7 +1687,9 @@ asl_client_internal_send(asl_object_t obj, asl_object_t msg, void *addr)
 			status = _asl_send_message_text(NULL, NULL, obj, eval, (asl_msg_t *)msg, NULL, true);
 		}
 	}
-	else if (eval & EVAL_ASL)
+	else
+#endif
+	if (eval & EVAL_ASL)
 	{
 		status = _asl_send_message(obj, eval, (asl_msg_t *)msg, NULL);
 	}
@@ -1639,6 +1698,7 @@ asl_client_internal_send(asl_object_t obj, asl_object_t msg, void *addr)
 }
 
 #pragma mark -
+#ifndef DARLING_NO_LIBDISPATCH
 #pragma mark auxiliary files and URLs
 
 static ASL_STATUS
@@ -1937,6 +1997,8 @@ asl_close_auxiliary_file(int fd)
 
 	return status;
 }
+
+#endif /* !DARLING_NO_LIBDISPATCH */
 
 #pragma mark -
 

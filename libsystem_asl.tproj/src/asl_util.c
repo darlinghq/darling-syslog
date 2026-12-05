@@ -30,10 +30,14 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <unistd.h>
+#ifndef DARLING_NO_LIBDISPATCH
 #include <Block.h>
 #include <dispatch/dispatch.h>
+#endif
 #include <os/assumes.h>
+#ifndef DARLING_NO_LIBDISPATCH
 #include <xpc/xpc.h>
+#endif
 #include <syslog.h>
 #include <asl_core.h>
 #include <asl_private.h>
@@ -312,6 +316,7 @@ asl_syslog_faciliy_num_to_name(int n)
 	return NULL;
 }
 
+#ifndef DARLING_NO_LIBDISPATCH
 static xpc_connection_t
 _create_aslmanager_connection(void)
 {
@@ -340,3 +345,4 @@ asl_trigger_aslmanager(void)
 	xpc_release(connection);
 	return 0;
 }
+#endif /* !DARLING_NO_LIBDISPATCH */

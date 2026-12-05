@@ -28,11 +28,11 @@
 #include <asl_client.h>
 #include <asl_store.h>
 #include <asl_file.h>
-#include <dispatch/dispatch.h>
+#include <asl_once.h>
 #include <libkern/OSAtomic.h>
 
 static const asl_jump_table_t *asl_jump[ASL_TYPE_COUNT];
-static dispatch_once_t asl_object_once;
+static asl_once_t asl_object_once = ASL_ONCE_INIT;
 
 static void
 _asl_object_init(void)
@@ -54,7 +54,7 @@ asl_object_set_key_val_op(asl_object_private_t *obj, const char *key, const char
 	if (obj == NULL) return -1;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return -1;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->set_key_val_op == NULL) return -1;
 	return asl_jump[obj->asl_type]->set_key_val_op(obj, key, val, op);
 }
@@ -65,7 +65,7 @@ asl_object_unset_key(asl_object_private_t *obj, const char *key)
 	if (obj == NULL) return;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->unset_key == NULL) return;
 	asl_jump[obj->asl_type]->unset_key(obj, key);
 }
@@ -76,7 +76,7 @@ asl_object_get_val_op_for_key(asl_object_private_t *obj, const char *key, const 
 	if (obj == NULL) return -1;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return -1;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->get_val_op_for_key == NULL) return -1;
 	return asl_jump[obj->asl_type]->get_val_op_for_key(obj, key, val, op);
 }
@@ -87,7 +87,7 @@ asl_object_get_key_val_op_at_index(asl_object_private_t *obj, size_t n, const ch
 	if (obj == NULL) return -1;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return -1;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->get_key_val_op_at_index == NULL) return -1;
 	return asl_jump[obj->asl_type]->get_key_val_op_at_index(obj, n, key, val, op);
 }
@@ -98,7 +98,7 @@ asl_object_count(asl_object_private_t *obj)
 	if (obj == NULL) return 0;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return 0;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->count == NULL) return 0;
 	return asl_jump[obj->asl_type]->count(obj);
 }
@@ -109,7 +109,7 @@ asl_object_next(asl_object_private_t *obj)
 	if (obj == NULL) return NULL;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->next == NULL) return NULL;
 	return asl_jump[obj->asl_type]->next(obj);
 }
@@ -120,7 +120,7 @@ asl_object_prev(asl_object_private_t *obj)
 	if (obj == NULL) return NULL;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->prev == NULL) return NULL;
 	return asl_jump[obj->asl_type]->prev(obj);
 }
@@ -131,7 +131,7 @@ asl_object_get_object_at_index(asl_object_private_t *obj, size_t n)
 	if (obj == NULL) return NULL;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->get_object_at_index == NULL) return NULL;
 	return asl_jump[obj->asl_type]->get_object_at_index(obj, n);
 }
@@ -142,7 +142,7 @@ asl_object_set_iteration_index(asl_object_private_t *obj, size_t n)
 	if (obj == NULL) return;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->set_iteration_index == NULL) return;
 	return asl_jump[obj->asl_type]->set_iteration_index(obj, n);
 }
@@ -153,7 +153,7 @@ asl_object_remove_object_at_index(asl_object_private_t *obj, size_t n)
 	if (obj == NULL) return;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->remove_object_at_index == NULL) return;
 	return asl_jump[obj->asl_type]->remove_object_at_index(obj, n);
 }
@@ -166,7 +166,7 @@ asl_object_append(asl_object_private_t *obj, asl_object_private_t *newobj, void 
 	if (obj != NULL) type = obj->asl_type;
 	if (type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[type]->append == NULL) return;
 	return asl_jump[type]->append(obj, newobj, addr);
 }
@@ -177,7 +177,7 @@ asl_object_prepend(asl_object_private_t *obj, asl_object_private_t *newobj)
 	if (obj == NULL) return;
 	if (obj->asl_type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->prepend == NULL) return;
 	return asl_jump[obj->asl_type]->prepend(obj, newobj);
 }
@@ -189,7 +189,7 @@ asl_object_search(asl_object_private_t *obj, asl_object_private_t *query)
 	if (obj == NULL) return (asl_object_private_t *)asl_client_search(NULL, (asl_msg_t *)query);
 	if (obj->asl_type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->search == NULL) return NULL;
 	return asl_jump[obj->asl_type]->search(obj, query);
 }
@@ -201,7 +201,7 @@ asl_object_match(asl_object_private_t *obj, asl_object_private_t *qlist, size_t 
 	if (obj == NULL) return (asl_object_private_t *)asl_client_match(NULL, (asl_msg_list_t *)qlist, last, start, count, duration, dir);
 	if (obj->asl_type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[obj->asl_type]->match == NULL) return NULL;
 	return asl_jump[obj->asl_type]->match(obj, qlist, last, start, count, duration, dir);
 }
@@ -223,7 +223,7 @@ asl_release(asl_object_t obj)
 	if (oo == NULL) return;
 	if (oo->asl_type >= ASL_TYPE_COUNT) return;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (OSAtomicDecrement32Barrier(&(oo->refcount)) != 0) return;
 	if (asl_jump[oo->asl_type]->dealloc != NULL) asl_jump[oo->asl_type]->dealloc(oo);
 }
@@ -233,7 +233,7 @@ asl_new(uint32_t type)
 {
 	if (type >= ASL_TYPE_COUNT) return NULL;
 
-	dispatch_once(&asl_object_once, ^{ _asl_object_init(); });
+	ASL_ONCE(asl_object_once, _asl_object_init);
 	if (asl_jump[type]->alloc == NULL) return NULL;
 	asl_object_t out = (asl_object_t)asl_jump[type]->alloc(type);
 	return out;

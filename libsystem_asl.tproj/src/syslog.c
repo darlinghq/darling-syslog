@@ -61,13 +61,16 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdarg.h>
+#include <stdbool.h>
+#include <unistd.h>
 #include <pthread.h>
-#include <dispatch/dispatch.h>
 #include <asl.h>
 #include <asl_msg.h>
 #include <asl_private.h>
+#ifndef DARLING_NO_OS_LOG
 #include <os/log.h>
 #include <os/log_private.h>
+#endif
 
 #define	LOG_NO_NOTIFY	0x1000
 extern const char *asl_syslog_faciliy_num_to_name(int n);
@@ -90,6 +93,7 @@ __private_extern__ int _sl_mask = 0;
 
 #define EVAL_ASL (EVAL_SEND_ASL | EVAL_TEXT_FILE | EVAL_ASL_FILE)
 
+#ifndef DARLING_NO_OS_LOG
 static const os_log_type_t shim_syslog_to_log_type[8] = {
 	OS_LOG_TYPE_DEFAULT,    // LOG_EMERG
 	OS_LOG_TYPE_DEFAULT,    // LOG_ALERT
@@ -100,6 +104,7 @@ static const os_log_type_t shim_syslog_to_log_type[8] = {
 	OS_LOG_TYPE_INFO,       // LOG_INFO
 	OS_LOG_TYPE_DEBUG       // LOG_DEBUG
 };
+#endif /* !DARLING_NO_OS_LOG */
 
 extern uint32_t _asl_evaluate_send(asl_object_t client, asl_object_t m, int slevel);
 extern uint32_t _asl_lib_vlog(asl_object_t obj, uint32_t eval, asl_object_t msg, const char *format, va_list ap);
@@ -138,8 +143,14 @@ _vsyslog(int pri, const char *fmt, va_list ap, void *addr, bool mirror)
 	}
 
 	eval = _asl_evaluate_send(_sl_asl, msg, level);
+#ifdef DARLING_NO_OS_LOG
+	/* no os_log: every message takes the ASL path */
+	trace = false;
+#else
 	trace = (eval & EVAL_SEND_TRACE) && os_log_shim_enabled(addr);
+#endif
 
+#ifndef DARLING_NO_OS_LOG
 	if (trace)
 	{
 		va_list ap_copy;
@@ -154,6 +165,7 @@ _vsyslog(int pri, const char *fmt, va_list ap, void *addr, bool mirror)
 			_asl_lib_vlog_text(_sl_asl, eval, msg, fmt, ap);
 		}
 	}
+#endif /* !DARLING_NO_OS_LOG */
 
 	if ((eval & EVAL_ASL) && (mirror || !trace))
 	{
