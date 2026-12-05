@@ -3032,6 +3032,7 @@ asl_format_message(asl_msg_t *msg, const char *mfmt, const char *tfmt, uint32_t 
 }
 
 #pragma mark -
+#ifndef DARLING_NO_LIBDISPATCH
 #pragma mark xpc conversion
 
 static void
@@ -3138,6 +3139,8 @@ _asl_log_args_to_xpc(asl_object_t client, asl_object_t msg, xpc_object_t dict)
 	_asl_msg_to_xpc(asl_client_kvdict((asl_client_t *)client), dict);
 	_asl_msg_to_xpc((asl_msg_t *)msg, dict);
 }
+
+#endif /* !DARLING_NO_LIBDISPATCH */
 
 #pragma mark -
 #pragma mark asl_object support

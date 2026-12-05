@@ -39,7 +39,7 @@
 #include <mach/mach_vm.h>
 #include <mach/vm_map.h>
 #include <mach/vm_param.h>
-#include <dispatch/dispatch.h>
+#include <asl_once.h>
 
 const char *ASL_LEVEL_TO_STRING[] =
 {
@@ -282,26 +282,30 @@ asl_core_new_msg_id(uint64_t start)
 	return out;
 }
 
+static asl_once_t asl_filesystem_path_once = ASL_ONCE_INIT;
+static char *asl_filesystem_path_database = NULL;
+static char *asl_filesystem_path_archive = NULL;
+
+static void
+_asl_filesystem_path_init(void)
+{
+	char *asl_var_log = NULL;
+	const char *const_asl_var_log = "/var/log";
+
+#if TARGET_OS_SIMULATOR
+	asl_var_log = getenv("SIMULATOR_LOG_ROOT");
+#endif
+
+	if (asl_var_log != NULL) const_asl_var_log = (const char *)asl_var_log;
+
+	asprintf(&asl_filesystem_path_database, "%s/asl", const_asl_var_log);
+	asprintf(&asl_filesystem_path_archive, "%s/asl.archive", const_asl_var_log);
+}
+
 const char *
 asl_filesystem_path(uint32_t place)
 {
-	static dispatch_once_t once;
-	static char *asl_filesystem_path_database = NULL;
-	static char *asl_filesystem_path_archive = NULL;
-
-	dispatch_once(&once, ^{
-		char *asl_var_log = NULL;
-		const char *const_asl_var_log = "/var/log";
-
-#if TARGET_OS_SIMULATOR
-		asl_var_log = getenv("SIMULATOR_LOG_ROOT");
-#endif
-
-		if (asl_var_log != NULL) const_asl_var_log = (const char *)asl_var_log;
-
-		asprintf(&asl_filesystem_path_database, "%s/asl", const_asl_var_log);
-		asprintf(&asl_filesystem_path_archive, "%s/asl.archive", const_asl_var_log);
-	});
+	ASL_ONCE(asl_filesystem_path_once, _asl_filesystem_path_init);
 
 	switch (place)
 	{

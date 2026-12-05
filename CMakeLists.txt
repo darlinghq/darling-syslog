@@ -4,6 +4,15 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/libsystem_asl.tproj/include)
 
 mig(aslcommon/asl_ipc.defs)
 
+if (DARLING_PPC)
+	# the ppc slice compiles the client stubs generated for it by the GCC based mig run
+	set(MIG_MULTIARCH ppc)
+	mig(aslcommon/asl_ipc.defs)
+	unset(MIG_MULTIARCH)
+	set(asl_ipc_ppc_user_source "${CMAKE_CURRENT_BINARY_DIR}/aslcommon/asl_ipc-ppc-User.c")
+	add_custom_target(syslog_generate_mig_ppc_sources DEPENDS "${asl_ipc_ppc_user_source}")
+endif ()
+
 create_symlink(
 	"${DARLING_ROOT_RELATIVE_TO_SDK}/../../src/external/syslog/aslcommon/asl_ipc.h"
 	"${CMAKE_BINARY_DIR}/${DARLING_SDK_RELATIVE_PATH}/usr/include/asl_ipc.h"

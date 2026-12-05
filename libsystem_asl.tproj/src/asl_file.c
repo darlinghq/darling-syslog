@@ -41,7 +41,9 @@
 #include <asl_private.h>
 #include <asl_legacy1.h>
 #include <TargetConditionals.h>
+#ifndef DARLING_NO_OS_VARIANT
 #include <os/variant_private.h>
+#endif
 
 #define forever for(;;)
 
@@ -383,9 +385,11 @@ asl_file_create(const char *path, uid_t uid, gid_t gid, mode_t mode)
 #if TARGET_OS_IPHONE
 	return open(path, O_RDWR | O_CREAT | O_EXCL, mode);
 #else
+#ifndef DARLING_NO_OS_VARIANT
 	if (os_variant_is_basesystem("com.apple.syslog")) {
 		return open(path, O_RDWR | O_CREAT | O_EXCL, mode);
 	}
+#endif
 
 	acl_t acl;
 	uuid_t uuid;

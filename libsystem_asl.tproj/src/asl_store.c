@@ -667,7 +667,9 @@ asl_store_save(asl_store_t *s, asl_msg_t *msg)
 		}
 	}
 
+#ifndef DARLING_NO_LIBDISPATCH
 	if (trigger_aslmanager != 0) asl_trigger_aslmanager();
+#endif
 
 	return status;
 }

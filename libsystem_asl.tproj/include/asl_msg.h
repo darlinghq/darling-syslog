@@ -25,7 +25,9 @@
 #define __ASL_MSG_H__
 
 #include <stdint.h>
+#ifndef DARLING_NO_LIBDISPATCH
 #include <xpc/xpc.h>
+#endif
 #include <asl.h>
 #include <asl_string.h>
 #include <asl_core.h>
@@ -138,7 +140,9 @@ asl_string_t * asl_string_append_asl_msg(asl_string_t *str, asl_msg_t *msg) __AP
 
 int asl_msg_cmp(asl_msg_t *a, asl_msg_t *b) __API_DEPRECATED("os_log(3) has replaced asl(3)", macosx(10.10,10.12), ios(7.0,10.0), watchos(2.0,3.0), tvos(9.0,10.0));
 
+#ifndef DARLING_NO_LIBDISPATCH
 void _asl_log_args_to_xpc(asl_object_t client, asl_object_t msg, xpc_object_t dict); //TODO: ADD AVAILABLITY INFO
+#endif
 
 __END_DECLS
 
