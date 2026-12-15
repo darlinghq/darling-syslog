@@ -23,6 +23,15 @@
 
 #include <TargetConditionals.h>
 
+/*
+ * Apple's syslog-406 deleted this file and dropped SOURCE_BSD_SOCKET from daemon.h; its
+ * value (2) is still unused there, and this receiver is the legacy syslog(3) datagram
+ * socket, so keep the constant locally.
+ */
+#ifndef SOURCE_BSD_SOCKET
+#define SOURCE_BSD_SOCKET 2
+#endif
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
