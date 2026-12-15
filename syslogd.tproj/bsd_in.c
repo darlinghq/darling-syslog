@@ -32,6 +32,11 @@
 #define SOURCE_BSD_SOCKET 2
 #endif
 
+/* daemon.h no longer carries this path either (Apple's daemon does not use it) */
+#ifndef _PATH_SYSLOG_IN
+#define _PATH_SYSLOG_IN "/var/run/syslog"
+#endif
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
