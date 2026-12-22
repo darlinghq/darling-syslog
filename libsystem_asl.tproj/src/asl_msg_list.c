@@ -375,7 +375,7 @@ asl_msg_list_search(asl_msg_list_t *list, asl_msg_t *query)
 asl_msg_list_t *
 asl_msg_list_match(asl_msg_list_t *list, asl_msg_list_t *qlist, size_t *last, size_t start, size_t count, uint32_t duration, int32_t direction)
 {
-	uint32_t i, end, n = 0;
+	uint32_t i, n = 0;
 	struct timeval now, finish;
 	asl_msg_list_t *out = NULL;
 
@@ -408,7 +408,6 @@ asl_msg_list_match(asl_msg_list_t *list, asl_msg_list_t *qlist, size_t *last, si
 		}
 	}
 
-	end = list->count - 1;
 	if (direction >= 0)
 	{
 		if (start >= list->count)
@@ -422,13 +421,13 @@ asl_msg_list_match(asl_msg_list_t *list, asl_msg_list_t *qlist, size_t *last, si
 	else
 	{
 		if (start >= list->count) start = list->count - 1;
-		end = 0;
 		direction = -1;
 	}
 
 	i = start;
 
-	do
+	/* in reverse, i wraps around past index 0 and ends the loop */
+	while (i < list->count)
 	{
 		int match = 0;
 		if (qlist == NULL) match = 1;
@@ -445,16 +444,17 @@ asl_msg_list_match(asl_msg_list_t *list, asl_msg_list_t *qlist, size_t *last, si
 			n++;
 		}
 
-		if (n >= count) return n;
+		/* count 0 means no limit */
+		if ((count != 0) && (n >= count)) return out;
 
 		/* check the timer */
 		if ((finish.tv_sec != 0) && (gettimeofday(&now, NULL) == 0))
 		{
-			if ((now.tv_sec > finish.tv_sec) || ((now.tv_sec == finish.tv_sec) && (now.tv_usec > finish.tv_usec))) return n;
+			if ((now.tv_sec > finish.tv_sec) || ((now.tv_sec == finish.tv_sec) && (now.tv_usec > finish.tv_usec))) return out;
 		}
 
 		i += direction;
-	} while (i != end);
+	}
 
 	return out;
 }
