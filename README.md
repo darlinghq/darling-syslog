@@ -2,7 +2,7 @@
 
 ## Upstream URL
 
-https://github.com/apple-oss-distributions/syslog/tree/syslog-385
+https://github.com/apple-oss-distributions/syslog/tree/syslog-406
 
 ## Updating Source
 
