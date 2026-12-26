@@ -45,8 +45,11 @@ static bool main_task_enqueued;
 static bool initial_main_task = true;
 static dispatch_source_t sig_term_src;
 
-/* wait 5 minutes to run main task after being invoked by XPC */
-#define MAIN_TASK_INITIAL_DELAY 300
+/*
+ * Wait before running the main task after being invoked by XPC.
+ * Darling: Apple waits 5 minutes, but many Darling sessions end before that, and then nothing cleans up old log files.
+ */
+#define MAIN_TASK_INITIAL_DELAY 5
 
 /*
  * Used to set config parameters.
