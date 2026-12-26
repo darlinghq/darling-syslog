@@ -33,6 +33,13 @@ add_darling_object_library(asl_ipc_server
 )
 make_fat(asl_ipc_server)
 
+# Each of these compiles output of mig: without the dependency a parallel make runs it once for every one, at the same time
+foreach (target asl_ipc_user asl_ipc_server asl_ipc_xtrace_mig)
+	if (TARGET ${target})
+		add_dependencies(${target} syslog_generate_mig_headers)
+	endif ()
+endforeach ()
+
 add_subdirectory(aslcommon)
 add_subdirectory(libsystem_asl.tproj)
 add_subdirectory(syslogd.tproj)
