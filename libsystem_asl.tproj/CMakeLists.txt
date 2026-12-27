@@ -25,6 +25,11 @@ set(asl_ppc_sources
 	${asl_ipc_ppc_user_source}
 )
 
+# mig() sets this in its own directory, where the file is not compiled: without it, the stubs do not convert the replies
+if (DARLING_PPC)
+	set_property(SOURCE ${asl_ipc_ppc_user_source} APPEND_STRING PROPERTY PPC_COMPILE_FLAGS " -D__NDR_convert__=1")
+endif ()
+
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_asl.dylib")
 add_circular(system_asl FAT PPC PPC_STRICT
 	PPC_SOURCES ${asl_ppc_sources}
