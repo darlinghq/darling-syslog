@@ -2,7 +2,13 @@ project(syslog)
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/libsystem_asl.tproj/include)
 
+# ppc programs send their requests in big-endian order, which the server stubs
+# convert as the message's NDR record tells
+if (DARLING_PPC)
+	set(MIG_CHECK_NDR 1)
+endif ()
 mig(aslcommon/asl_ipc.defs)
+unset(MIG_CHECK_NDR)
 
 if (DARLING_PPC)
 	# the ppc slice compiles the client stubs generated for it by the GCC based mig run
